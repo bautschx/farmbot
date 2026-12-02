@@ -47,8 +47,9 @@ def _ziele(q):
     for st in q.get("steps", []):
         for it in st.get("items", []):
             d = it.get("data") or {}
+            roh = d.get("data") or ""
             out.append({"chain": d.get("chainId"), "to": (d.get("to") or "").lower(), "art": st.get("id"),
-                        "anfang": (d.get("data") or "")[:10]})
+                        "anfang": roh[:10], "spender": ("0x" + roh[34:74]).lower() if roh[:10] == "0x095ea7b3" else None})
     return out
 
 
@@ -374,7 +375,7 @@ def schritt(konfig, echt_zustand, wz, schluessel, cache):
 def probe(konfig, bot, cache):
     """Nur lesen (alle 6 h): Relay-Angebote in beide Richtungen, um die Ziele auf Elysium zu sehen."""
     hc = konfig.get("hype_handel") or {}
-    st = cache.setdefault("hype_probe", {})
+    st = cache.setdefault("hype_probe2", {})
     if time.time() - st.get("zeit", 0) < 6 * 3600:
         return st
     ely = hc["chain_id"]
@@ -390,5 +391,5 @@ def probe(konfig, bot, cache):
             erg[name] = {"rein_usd": _usd(q, "currencyIn"), "raus_usd": _usd(q, "currencyOut"), "ziele": _ziele(q)}
         except Exception as ex:
             erg[name] = {"fehler": str(ex)[:200]}
-    cache["hype_probe"] = erg
+    cache["hype_probe2"] = erg
     return erg

@@ -875,6 +875,9 @@
     "max_fall_prozent": 15,
     "min_apr_bleiben": 2000,
     "max_stunden": 24,
-    "relay_ziele": []
+    "relay_ziele": [
+      "0x0729e2a4716d9f7dd17858d5d504426d228697f7"
+    ],
+    "_relay_ziele_hinweis": "02.12.2026: 0x0729e2a4... = Relay Router v3.2 laut docs.relay.link (Ziel fuer HYPE von Elysium). USDC von Elysium geht an 0x4cd00e... (echt.relay_ziele, schon geprueft)."
   }
 }
