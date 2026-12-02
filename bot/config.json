@@ -855,7 +855,8 @@
         "id": 43114,
         "dexscreener": "avalanche"
       }
-    }
+    },
+    "neu_melden_ab": 1796234626
   },
   "hype_handel": {
     "_hinweis": "Stefan 02.12.2026: Hype-Farmen per Knopf. Nach Ja: normale Farm verlassen, ganzer Topf per Relay nach Elysium, Uniswap V4 +-15 %. Raus ohne Rueckfrage: aus dem Bereich, Token -15 %, APR < 2.000 %, nach 24 h. Erste Runde = Testrunde (echt.test_einsatz_usd, echt.test_dauer_h). Adressen in bot/v4.py.",

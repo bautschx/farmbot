@@ -131,8 +131,9 @@ def laufen(e, cache, jetzt=None):
 
     treffer = []
     for k in sorted(kandidaten, key=lambda x: -x["apr"]):
-        if jetzt - gemeldet.get(k["id"], 0) < e["pause_h"] * 3600:
-            continue
+        zuletzt = gemeldet.get(k["id"], 0)
+        if zuletzt >= e.get("neu_melden_ab", 0) and jetzt - zuletzt < e["pause_h"] * 3600:
+            continue  # (neu_melden_ab: aeltere Meldungen ohne Knopf einmal neu schicken)
         aenderung, quelle = None, None
         if k["hype"]:
             sym, adr, preis = k["hype"][0]
