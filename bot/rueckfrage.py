@@ -50,7 +50,13 @@ def antworten_holen(cache, echt_zustand):
             continue
         antwort, pool = teile
         frage = rf.get("offen", {}).pop(pool, None)
-        if antwort == "ja" and frage:
+        if antwort == "ja" and frage and frage.get("hype"):
+            # Hype-Farm (02.12.2026): Freigabe 1 h, die Ausfuehrung uebernimmt hype_handel
+            echt_zustand["hype_freigabe"] = {**frage["hype"], "bis": time.time() + frage["stunden"] * 3600}
+            for k in [k for k, v in rf.get("offen", {}).items() if v.get("hype")]:
+                rf["offen"].pop(k, None)  # andere Hype-Knoepfe gelten nicht mehr
+            text = f"✅ Freigegeben: {frage['paar']}. Der Bot verlässt die normale Farm und steigt auf Elysium ein."
+        elif antwort == "ja" and frage:
             echt_zustand.setdefault("freigaben", {})[pool] = {
                 "bis": time.time() + frage["stunden"] * 3600, "paar": frage["paar"], "apr": frage["apr"]}
             text = f"✅ Freigegeben: {frage['paar']}. Der Bot steigt jetzt ein, wenn sie noch alle Regeln erfüllt."
@@ -67,14 +73,14 @@ def antworten_holen(cache, echt_zustand):
 
 
 def _naechster_lauf():
-    """Uhrzeit (Wien) des naechsten Laufs (:00 / :30) plus ein paar Minuten Laufzeit."""
+    """Uhrzeit (Wien) des naechsten Laufs (alle 10 min seit 02.12.2026) plus ein paar Minuten Laufzeit."""
     import datetime
     try:
         from zoneinfo import ZoneInfo
         jetzt = datetime.datetime.now(ZoneInfo("Europe/Vienna"))
     except Exception:
         jetzt = datetime.datetime.utcnow() + datetime.timedelta(hours=1)
-    m = 30 if jetzt.minute < 30 else 60
+    m = (jetzt.minute // 10 + 1) * 10
     n = jetzt.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(minutes=m + 5)
     return n.strftime("%H:%M")
 

@@ -163,8 +163,8 @@ def _zahl(x):
     return f"{x:,.0f}".replace(",", ".")
 
 
-def nachricht(treffer):
-    z = ["🔥 <b>Hype-Farm</b> (nur Meldung, der Bot steigt nicht ein)"]
+def nachricht(treffer, mit_knopf=False):
+    z = ["🔥 <b>Hype-Farm</b>" + ("" if mit_knopf else " (nur Meldung, der Bot steigt nicht ein)")]
     for t in treffer:
         link = "https://vfat.io/farm?farmId=" + urllib.parse.quote(t["id"], safe="")
         gebuehr = f", Gebühr {t['gebuehr'] / 10000:g} %" if isinstance(t.get("gebuehr"), (int, float)) else ""

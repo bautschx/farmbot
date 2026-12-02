@@ -222,9 +222,31 @@ def scan(konfig):
         try:
             import hype
             treffer, uebersicht = hype.laufen(konfig["hype"], cache)
-            speichern(os.path.join(DATEN, "hype.json"), uebersicht)
-            if treffer and telegram(hype.nachricht(treffer), wichtig=True):
+            gesendet = False
+            if konfig.get("hype_handel", {}).get("aktiv"):
+                import hype_handel
+                try:  # Elysium-Kandidaten am Vertrag pruefen (nur lesen); treffer sind dieselben Eintraege
+                    liste = [k for k in uebersicht["kandidaten"] if k["chain"] == "Elysium"][:8]
+                    hype_handel.pruefen(konfig, liste + [t for t in treffer if not any(t is k for k in liste)])
+                except Exception as ex:
+                    print("Hype-Prüfung:", ex)
+                try:
+                    uebersicht["probe"] = hype_handel.probe(konfig, konfig["echt"]["bot_adresse"], cache)
+                except Exception as ex:
+                    print("Hype-Probe:", ex)
+            if treffer and konfig.get("hype_handel", {}).get("aktiv"):
+                # Stefan 02.12.2026: bei Hype-Farmen fragen, ob der Bot einsteigen soll (Knopf je Farm + Empfehlung)
+                import rueckfrage
+                try:
+                    gesendet = hype_handel.fragen_senden(treffer, hype.nachricht(treffer, mit_knopf=True), cache, rueckfrage._api,
+                                                         os.environ.get("TELEGRAM_CHAT_ID", "").strip())
+                except Exception as ex:
+                    print("Hype-Knöpfe fehlgeschlagen:", ex)
+            if treffer and not gesendet:
+                gesendet = telegram(hype.nachricht(treffer), wichtig=True)
+            if gesendet:
                 hype.als_gemeldet(cache, treffer)
+            speichern(os.path.join(DATEN, "hype.json"), uebersicht)
         except Exception as e:
             print("Hype-Meldung fehlgeschlagen:", e)
 
@@ -338,12 +360,25 @@ def scan(konfig):
                 warnen(cache, "handelszeit", "⚠️ Farmbot: Die Schwankung der US-Handelszeit konnte nicht berechnet "
                        f"werden ({str(ex)[:150]}). Aktien-Farmen werden so lange wie früher bewertet.")
         daten_echt = netto.anwenden(daten_echt)
-        ereignisse = simulation.laufen(daten_echt, konfig, zustand, profil=profil, top=top)
+        # Hype-Position (Stefan 02.12.2026): solange sie laeuft oder freigegeben ist, ruht die normale Strategie.
+        # Die normale Farm wird verlassen (Soll leer), Simulation und Rueckfragen pausieren.
+        import hype_handel
+        wpfad = os.path.join(DATEN, "bot_wallet.json")
+        wzustand = laden(wpfad, {})
+        hype_an = profil.get("live") and konfig.get("hype_handel", {}).get("aktiv") and hype_handel.aktiv(wzustand, zustand)
+        if hype_an:
+            zustand["offen"] = []
+            zustand["hype_pause"] = True
+            ereignisse = []
+            print("Hype aktiv: normale Strategie pausiert")
+        else:
+            zustand.pop("hype_pause", None)
+            ereignisse = simulation.laufen(daten_echt, konfig, zustand, profil=profil, top=top)
         if profil.get("live"):
             for x in ereignisse:
                 if x.startswith("📈"):
                     telegram(x, wichtig=True)
-        if profil.get("live"):
+        if profil.get("live") and not hype_an:
             try:
                 rueckfrage.fragen(daten_echt, konfig, cache, zustand, top)
             except Exception as ex:
@@ -358,12 +393,14 @@ def scan(konfig):
         # Bot-Wallet: echte Ausfuehrung (nur mit echt.live = true und Geheimnis BOT_KEY)
         import ausfuehrung
         schluessel = os.environ.get("BOT_KEY")
-        wpfad = os.path.join(DATEN, "bot_wallet.json")
-        wzustand = laden(wpfad, {})
         if profil.get("live") and schluessel:
             try:
                 for m in ausfuehrung.schritt(konfig, daten_echt, zustand, cache, wzustand, schluessel):
                     telegram(m, wichtig=True)
+                if hype_an:
+                    for m in hype_handel.schritt(konfig, zustand, wzustand, schluessel, cache):
+                        telegram(m, wichtig=True)
+                    speichern(pfad, zustand)
             except Exception as ex:
                 wzustand.setdefault("fehler", []).append({"zeit": int(time.time()), "text": str(ex)[:300]})
                 wzustand["fehler"] = wzustand["fehler"][-20:]
