@@ -696,7 +696,8 @@
       "Aptos",
       "Ton"
     ],
-    "_hinweis_ausgeschlossen": "Ethereum wegen Gas (Stefans Vorgabe), Rest ohne EVM-Farmen bzw. ohne Bot-Anbindung"
+    "_hinweis_ausgeschlossen": "Ethereum wegen Gas (Stefans Vorgabe), Rest ohne EVM-Farmen bzw. ohne Bot-Anbindung",
+    "melden_ab_wachstum_prozent": 100
   },
   "merkl": {
     "_hinweis": "Neue Merkl-Kampagnen fuer Liquiditaet auf unseren Chains, alle 3 h.",
@@ -807,5 +808,53 @@
     "_hinweis": "Stefan 19.11.2026: Telegram nur noch fuer Bot-Wallet (rein/raus/Wechsel mit Grund und APR, Fehler) und aussergewoehnliche Farmen ab ausnahme_apr, die alle Regeln bestehen.",
     "nur_bot_wallet": true,
     "ausnahme_apr": 3000
+  },
+  "hype": {
+    "_hinweis": "Stefan 02.12.2026: Hype-Farmen nur melden (nie automatisch). Daten von der vfat-API (nur fuer diese Meldung). Anlass ICE/USDC Uniswap V4 auf Elysium, ca. 10.000-14.000 % aus Gebuehren.",
+    "aktiv": true,
+    "min_apr": 5000,
+    "max_apr_plausibel": 200000,
+    "min_tvl_usd": 20000,
+    "min_volumen_24h_usd": 100000,
+    "max_alter_tage": 7,
+    "min_anstieg_6h_prozent": 5,
+    "max_fall_6h_prozent": 10,
+    "stablecoin_pflicht": false,
+    "pause_h": 12,
+    "max_meldungen": 3,
+    "chains": {
+      "Elysium": {
+        "id": 99901,
+        "dexscreener": "elysium"
+      },
+      "Base": {
+        "id": 8453,
+        "dexscreener": "base"
+      },
+      "Robinhood": {
+        "id": 4663,
+        "dexscreener": "robinhood"
+      },
+      "HyperEVM": {
+        "id": 999,
+        "dexscreener": "hyperevm"
+      },
+      "Arbitrum": {
+        "id": 42161,
+        "dexscreener": "arbitrum"
+      },
+      "OP Mainnet": {
+        "id": 10,
+        "dexscreener": "optimism"
+      },
+      "BNB Chain": {
+        "id": 56,
+        "dexscreener": "bsc"
+      },
+      "Avalanche": {
+        "id": 43114,
+        "dexscreener": "avalanche"
+      }
+    }
   }
 }

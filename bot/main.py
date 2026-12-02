@@ -204,8 +204,29 @@ def scan(konfig):
                 speichern(os.path.join(DATEN, "chainradar.json"), erg)
                 if erg["neu"] and telegram(chainradar.nachricht(erg)):
                     chainradar.als_gemeldet(cache, erg["neu"])
+                # Stefan 02.12.2026: stark wachsende Chain immer melden (Elysium war +1.468 % und keiner sagte es),
+                # je Chain hoechstens einmal in 7 Tagen
+                grenze = konfig["chainradar"].get("melden_ab_wachstum_prozent", 100)
+                ch_gem = cache.setdefault("chainradar_gemeldet", {})
+                heiss = [c for c in erg["chains"] if c["chain"] in erg["wachsend"]
+                         and c.get("wachstum_prozent", 0) >= grenze and time.time() - ch_gem.get(c["chain"], 0) > 7 * 86400]
+                if heiss and telegram("🌋 <b>Chain wird heiß</b> (DEX-Volumen 7 Tage zur Vorwoche)\n" + "\n".join(
+                        f"• <b>{c['chain']}</b> {c['wachstum_prozent']:+.0f} % ({round(c['vol7t'] / 1e6)} Mio. $)" for c in heiss)):
+                    for c in heiss:
+                        ch_gem[c["chain"]] = int(time.time())
         except Exception as e:
             print("Chain-Radar fehlgeschlagen:", e)
+
+    # Hype-Farmen (Stefan 02.12.2026): sehr hohe APR, junger Pool, Token steigt -> nur melden
+    if konfig.get("hype", {}).get("aktiv"):
+        try:
+            import hype
+            treffer, uebersicht = hype.laufen(konfig["hype"], cache)
+            speichern(os.path.join(DATEN, "hype.json"), uebersicht)
+            if treffer and telegram(hype.nachricht(treffer), wichtig=True):
+                hype.als_gemeldet(cache, treffer)
+        except Exception as e:
+            print("Hype-Meldung fehlgeschlagen:", e)
 
     # Merkl: neue Belohnungs-Kampagnen auf unseren Chains (alle 3 h)
     if konfig.get("merkl"):
