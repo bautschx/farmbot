@@ -93,6 +93,8 @@ def summe(liste, token):
 
 def main():
     modus = os.environ.get("BESTAETIGEN")
+    if modus in ("BRUECKE", "BRUECKE_PROBE"):
+        return bruecke(modus)
     if modus not in ("JA", "PROBE"):
         print("Nicht bestaetigt (bestaetigen=JA oder PROBE fehlt). Nichts gesendet.")
         return 1
@@ -154,6 +156,40 @@ def main():
     pfad = os.path.join(os.path.dirname(HIER), "docs", "data", "notausstieg.json")
     with open(pfad, "w") as f:
         json.dump(erg, f, indent=1)
+    return 0
+
+
+def bruecke(modus):
+    """HYPE von Elysium per Relay als ETH nach Base (Stefan-Freigabe noetig). Laesst ~1,5 $ HYPE fuers Gas."""
+    import hype_handel
+    with open(os.path.join(HIER, "config.json")) as f:
+        konfig = json.load(f)
+    hc, e = konfig["hype_handel"], konfig["echt"]
+    schluessel = os.environ["BOT_KEY"]
+    log = []
+    we = ausfuehrung.Wallet(Chain("Elysium", RPC, CHAIN_ID), schluessel, log, WHYPE, USDC)
+    ch, weth, usd = ausfuehrung._kette(konfig, "Base")
+    wh = ausfuehrung.Wallet(ch, schluessel, log, weth, usd)
+    assert we.adr == BOT
+    q = hype_handel._relay_quote(CHAIN_ID, ch.chain_id, hype_handel.NULL, hype_handel.NULL, 10 ** 18, BOT)
+    hype_usd = hype_handel._usd(q, "currencyIn")
+    reserve = int(hc["gas_reserve_usd"] / hype_usd * 1e18)
+    menge = we.eth() - reserve
+    print(f"HYPE {we.eth()/1e18:.4f}, Kurs {hype_usd:.2f} $, Reserve {reserve/1e18:.4f}, Brücke {menge/1e18:.4f} HYPE")
+    if menge <= 0:
+        print("Nichts zu überbrücken.")
+        return 1
+    erlaubt = e["relay_ziele"] + hc.get("relay_ziele", [])
+    if modus == "BRUECKE_PROBE":
+        q = hype_handel._relay_quote(CHAIN_ID, ch.chain_id, hype_handel.NULL, hype_handel.NULL, menge, BOT)
+        print("Angebot:", hype_handel._usd(q, "currencyIn"), "$ rein,", hype_handel._usd(q, "currencyOut"), "$ raus,",
+              hype_handel._ziele(q))
+        return 0
+    eth_vorher = wh.eth()
+    r = hype_handel.relay(we, wh, hype_handel.NULL, hype_handel.NULL, menge, erlaubt, hc["max_bruecke_prozent"],
+                          "Brücke Elysium → Base (nach Notausstieg)")
+    print(f"Brücke: {r[0]:.2f} $ rein, {r[1]:.2f} $ raus. ETH auf Base {eth_vorher/1e18:.6f} -> {wh.eth()/1e18:.6f}")
+    print("Protokoll:", log)
     return 0
 
 

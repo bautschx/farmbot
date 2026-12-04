@@ -8,7 +8,7 @@ on:
       bestaetigen:
         description: "PROBE oder JA"
         type: choice
-        options: [PROBE, JA]
+        options: [PROBE, JA, BRUECKE_PROBE, BRUECKE]
         default: PROBE
 
 permissions:
