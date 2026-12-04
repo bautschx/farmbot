@@ -1,0 +1,27 @@
+{
+ "zeit": 1796414032,
+ "tx": "0x855ef45fcfc782648597fb72d5bfa6efb3ecb5e995251a7b33b4c9dda8f517e5",
+ "vorher": {
+  "hype": 0.037635335294138546,
+  "ice": 210.67247508030897
+ },
+ "nachher": {
+  "hype": 2.0947082224607345,
+  "ice": 1135.45978925049
+ },
+ "angebot": {
+  "hype": 2.0606811908318243,
+  "ice": 924.787314170181
+ },
+ "protokoll": [
+  {
+   "zeit": 1796414029,
+   "chain": "Elysium",
+   "was": "Notausstieg HYPE/ICE (vfat-Sickle) in HYPE",
+   "tx": "0x855ef45fcfc782648597fb72d5bfa6efb3ecb5e995251a7b33b4c9dda8f517e5",
+   "ok": true,
+   "gas": 1165632,
+   "gas_eth": 0.0005856717984
+  }
+ ]
+}
