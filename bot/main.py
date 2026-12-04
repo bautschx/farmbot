@@ -404,7 +404,8 @@ def scan(konfig):
             except Exception as ex:
                 wzustand.setdefault("fehler", []).append({"zeit": int(time.time()), "text": str(ex)[:300]})
                 wzustand["fehler"] = wzustand["fehler"][-20:]
-                telegram(f"⚠️ Bot-Wallet Fehler: {str(ex)[:300]}", wichtig=True)
+                # derselbe Fehler hoechstens alle 12 h (Stefan 04.12.2026: Meldung kam alle 10 min)
+                warnen(cache, "wallet_fehler:" + str(ex)[:80], f"⚠️ Bot-Wallet Fehler: {str(ex)[:300]}")
                 print("Bot-Wallet Fehler:", ex)
                 try:  # Warnungen, die vor dem Abbruch gesammelt wurden, nicht verlieren
                     for m in ausfuehrung.warnungen_melden(wzustand):
