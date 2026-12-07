@@ -880,5 +880,27 @@
       "0x0729e2a4716d9f7dd17858d5d504426d228697f7"
     ],
     "_relay_ziele_hinweis": "02.12.2026: 0x0729e2a4... = Relay Router v3.2 laut docs.relay.link (Ziel fuer HYPE von Elysium). USDC von Elysium geht an 0x4cd00e... (echt.relay_ziele, schon geprueft)."
+  },
+  "hand_position": {
+    "_hinweis": "Stefan 07.12.2026: eigene Positionen (vfat/Sickle der Bot-Wallet) erkennen. Solange eine da ist: normale Strategie ruht, Vorschlaege nur, wenn ein Umstieg nach Kosten in vergleich_stunden mind. mindest_faktor-mal und mind. mindest_mehr_usd mehr bringt. Ausnahme: Farm aus dem Bereich oder Token faellt stark.",
+    "aktiv": true,
+    "adressen": [
+      "0x228561ca396631b51b63369c882fd6c7f7f2e9fd"
+    ],
+    "min_wert_usd": 5,
+    "merken_stunden": 3,
+    "vergleich_stunden": 24,
+    "mindest_faktor": 1.5,
+    "mindest_mehr_usd": 1,
+    "ausnahme_fall_6h_prozent": 15,
+    "ausnahme_fall_24h_prozent": 30,
+    "schlupf_prozent": 0.5,
+    "bruecke_prozent": 0.5,
+    "gas_usd": {
+      "standard": 0.1,
+      "Base": 0.03,
+      "Robinhood": 0.03,
+      "Elysium": 0.05
+    }
   }
 }
