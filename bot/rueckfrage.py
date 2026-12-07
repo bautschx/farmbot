@@ -85,9 +85,13 @@ def _naechster_lauf():
     return n.strftime("%H:%M")
 
 
-def fragen(daten, konfig, cache, echt_zustand, top):
-    """Neue Rueckfragen stellen. Jede Farm hoechstens alle frage_pause_stunden einmal."""
+def fragen(daten, konfig, cache, echt_zustand, top, hand=None):
+    """Neue Rueckfragen stellen. Jede Farm hoechstens alle frage_pause_stunden einmal.
+    hand: Stefans eigene Positionen (handposition.py, 07.12.2026). Ist eine da, wird nur gefragt, wenn sich ein
+    Umstieg nach Kosten deutlich lohnt; die Nachricht kommt dann ohne Knopf (umsteigen macht Stefan ueber vfat)."""
     import paarfilter
+    import handposition
+    hcfg = konfig.get("hand_position") or {}
     e = konfig["echt"]
     st, rk = e["strategie"], e.get("rueckfrage", {})
     if not rk.get("aktiv"):
@@ -100,6 +104,8 @@ def fragen(daten, konfig, cache, echt_zustand, top):
     for k in [k for k, v in offen_fragen.items() if v["bis"] < jetzt]:
         del offen_fragen[k]
     position = (echt_zustand.get("offen") or [None])[0]
+    if hand and not position:
+        position = {"pool": hand[0].get("pool"), "paar": hand[0]["paar"] + " (deine Farm)"}
     dollar = {c: set(v["dollar"]) for c, v in konfig["chains"].items()}
     fragen_liste = []
     for f in daten["farmen"]:
@@ -117,6 +123,12 @@ def fragen(daten, konfig, cache, echt_zustand, top):
         if st.get("netto_min_prozent") and (f.get("netto_apr") is None or f["netto_apr"] < st["netto_min_prozent"]):
             continue  # nach Abzug des Kursrisikos nicht mehr attraktiv
         ok, art = paarfilter.erlaubt(f, dollar.get(f["chain"], set()), top or {}, st["max_kursabweichung_prozent"])
+        if hand:
+            lohnt, warum = handposition.lohnt(hand, apr, f["chain"], f.get("gebuehr_prozent"), hcfg, f.get("pool"))
+            print("Umstieg", f["paar"], "lohnt" if lohnt else "lohnt nicht", warum)
+            if not lohnt:
+                continue
+            f = {**f, "umstieg": warum}
         if apr >= rk["ausnahme_apr"]:
             grund = "außergewöhnlich hoch" + ("" if ok else f" (Paar außerhalb deiner Regel: {art})") + \
                 (f", ich bin gerade in {position['paar']} – wechseln?" if position else "")
@@ -131,6 +143,14 @@ def fragen(daten, konfig, cache, echt_zustand, top):
         tresor = (f"\nBeefy-Tresor, Belohnung {f.get('belohnung')}, Kampagne bis {f['merkl']['ende']}"
                   if f.get("art") == "tresor" else "")
         netto_txt = f" (nach Kursrisiko ca. {round(f['netto_apr']):,} %)".replace(",", ".") if f.get("netto_apr") is not None else ""
+        if hand:
+            text = (f"🔄 <b>Umstieg lohnt sich</b>\n<b>{f['paar']}</b> ({f['chain']} · {f['dex']}): {apr_txt} % APR{netto_txt}"
+                    f"{bereich}\n{f['umstieg']}\n" + (links.fuer_farm(f) or "") + tresor +
+                    "\n\nDas Geld steckt in deiner Farm, umsteigen musst du selbst.")
+            r = _api("sendMessage", {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True})
+            if r and r.get("ok"):
+                gefragt[f["pool"]] = jetzt
+            continue
         text = (f"❓ <b>Soll ich einsteigen?</b>\n<b>{f['paar']}</b> ({f['chain']} · {f['dex']}): {apr_txt} % APR{netto_txt}{bereich}"
                 f"\n{grund}\n" + (links.fuer_farm(f) or "") + tresor +
                 f"\n\nDeine Antwort holt der Bot beim nächsten Lauf ab (ca. {_naechster_lauf()} Uhr). "

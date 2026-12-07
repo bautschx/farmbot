@@ -22,6 +22,7 @@ import fruehwarnung  # noqa: E402
 import chainradar  # noqa: E402
 import merkl  # noqa: E402
 import links  # noqa: E402
+import handposition  # noqa: E402
 
 WURZEL = os.path.dirname(HIER)
 DATEN = os.path.join(WURZEL, "docs", "data")
@@ -124,6 +125,21 @@ def scan(konfig):
     links.einrichten(konfig)
     cache = laden(os.path.join(HIER, "cache.json"), {})
     verlauf = laden(os.path.join(DATEN, "verlauf.json"), {})
+    # Stefans eigene Positionen (vfat/Sickle, 07.12.2026): Vorschlaege nur, wenn ein Umstieg deutlich lohnt
+    hcfg = konfig.get("hand_position") or {}
+    hand = []
+    if hcfg.get("aktiv"):
+        try:
+            hand = handposition.laden(hcfg, cache)
+            text = handposition.neue_melden(hand, cache)
+            if text:
+                telegram(text, wichtig=True)
+            speichern(os.path.join(DATEN, "handposition.json"),
+                      {"stand": time.strftime("%d.%m.%Y %H:%M UTC", time.gmtime()), "positionen": hand,
+                       "fehler": cache["hand_position"].get("fehler")})
+            print("Hand-Position:", [(p["paar"], p["chain"], p["wert_usd"], p.get("apr")) for p in hand])
+        except Exception as e:
+            print("Hand-Position fehlgeschlagen:", e)
     start = time.time()
     daten = scanner.scannen(konfig, cache, verlauf)
     daten["dauer_s"] = round(time.time() - start, 1)
@@ -150,6 +166,14 @@ def scan(konfig):
         # Base/Aero-Farmen fragt die Bot-Wallet selbst mit Ja/Nein-Knopf (rueckfrage.py)
         neu = [f for f in neu if (f.get("apr") or 0) >= grenze_aus
                and not (f["chain"] == "Base" and f["dex"] == "Aero")]
+    if neu and hand:
+        lohnend = []
+        for f in neu:
+            ok, grund = handposition.lohnt(hand, f.get("apr"), f["chain"], f.get("gebuehr_prozent"), hcfg, f.get("pool"))
+            print("Umstieg", f["paar"], "lohnt" if ok else "lohnt nicht", grund)
+            if ok:
+                lohnend.append(f)  # die anderen bleiben ungemeldet und werden beim naechsten Lauf neu verglichen
+        neu = lohnend
     if neu:
         zeilen = [f"• {f['chain']} · {f['dex']} · <b>{f['paar']}</b>: {f['apr']} % "
                   f"(±{f['bereich_prozent']} %), {f['ertrag_tag_usd']} $/Tag, Belohnung {f['belohnung']}"
@@ -223,6 +247,18 @@ def scan(konfig):
             import hype
             treffer, uebersicht = hype.laufen(konfig["hype"], cache)
             gesendet = False
+            if hand:  # nur Farmen, bei denen sich ein Umstieg von Stefans Farm lohnt
+                bleiben = []
+                for t in treffer:
+                    pid = t["id"].split("poolId=")[1].split(":")[0] if "poolId=" in t["id"] else None
+                    geb = t["gebuehr"] / 10000 if isinstance(t.get("gebuehr"), (int, float)) else None
+                    ok, grund = handposition.lohnt(hand, t["apr"], t["chain"], geb, hcfg, pid or None)
+                    print("Umstieg Hype", t["paar"], "lohnt" if ok else "lohnt nicht", grund)
+                    if ok:
+                        t["umstieg"] = grund
+                        bleiben.append(t)
+                treffer = bleiben
+                uebersicht["hand_gefiltert"] = True
             if konfig.get("hype_handel", {}).get("aktiv"):
                 import hype_handel
                 try:  # Elysium-Kandidaten am Vertrag pruefen (nur lesen); treffer sind dieselben Eintraege
@@ -234,7 +270,7 @@ def scan(konfig):
                     uebersicht["probe"] = hype_handel.probe(konfig, konfig["echt"]["bot_adresse"], cache)
                 except Exception as ex:
                     print("Hype-Probe:", ex)
-            if treffer and konfig.get("hype_handel", {}).get("aktiv"):
+            if treffer and konfig.get("hype_handel", {}).get("aktiv") and not hand:
                 # Stefan 02.12.2026: bei Hype-Farmen fragen, ob der Bot einsteigen soll (Knopf je Farm + Empfehlung)
                 import rueckfrage
                 try:
@@ -243,7 +279,11 @@ def scan(konfig):
                 except Exception as ex:
                     print("Hype-Knöpfe fehlgeschlagen:", ex)
             if treffer and not gesendet:
-                gesendet = telegram(hype.nachricht(treffer), wichtig=True)
+                text = hype.nachricht(treffer)
+                if hand:  # Geld steckt in Stefans Farm: Hinweis ohne Knopf, umsteigen macht er selbst ueber vfat
+                    text = text.replace(" (nur Meldung, der Bot steigt nicht ein)", ": Umstieg lohnt sich") + "\n\n" + \
+                        "\n".join(f"• {t['paar']}: {t['umstieg']}" for t in treffer if t.get("umstieg"))
+                gesendet = telegram(text, wichtig=True)
             if gesendet:
                 hype.als_gemeldet(cache, treffer)
             speichern(os.path.join(DATEN, "hype.json"), uebersicht)
@@ -366,13 +406,22 @@ def scan(konfig):
         wpfad = os.path.join(DATEN, "bot_wallet.json")
         wzustand = laden(wpfad, {})
         hype_an = profil.get("live") and konfig.get("hype_handel", {}).get("aktiv") and hype_handel.aktiv(wzustand, zustand)
-        if hype_an:
+        # Stefan hat das Geld der Bot-Wallet selbst in eine Farm gesteckt (vfat/Sickle) und der Bot hat keine
+        # eigene Position: dann ruht die normale Strategie, statt mit leerer Wallet einsteigen zu wollen.
+        hand_pause = bool(profil.get("live") and hand and not wzustand.get("position") and not hype_an)
+        if hand_pause:
+            zustand["offen"] = []
+            zustand["hand_pause"] = [p["paar"] + " · " + p["chain"] for p in hand]
+            ereignisse = []
+            print("Hand-Position aktiv: normale Strategie pausiert")
+        elif hype_an:
             zustand["offen"] = []
             zustand["hype_pause"] = True
             ereignisse = []
             print("Hype aktiv: normale Strategie pausiert")
         else:
             zustand.pop("hype_pause", None)
+            zustand.pop("hand_pause", None)
             ereignisse = simulation.laufen(daten_echt, konfig, zustand, profil=profil, top=top)
         if profil.get("live"):
             for x in ereignisse:
@@ -380,7 +429,7 @@ def scan(konfig):
                     telegram(x, wichtig=True)
         if profil.get("live") and not hype_an:
             try:
-                rueckfrage.fragen(daten_echt, konfig, cache, zustand, top)
+                rueckfrage.fragen(daten_echt, konfig, cache, zustand, top, hand=hand)
             except Exception as ex:
                 print("Rückfrage fehlgeschlagen:", ex)
         zustand["modus"] = "trocken" if not profil.get("live") else "live"
@@ -393,7 +442,9 @@ def scan(konfig):
         # Bot-Wallet: echte Ausfuehrung (nur mit echt.live = true und Geheimnis BOT_KEY)
         import ausfuehrung
         schluessel = os.environ.get("BOT_KEY")
-        if profil.get("live") and schluessel:
+        if profil.get("live") and schluessel and hand_pause:
+            print("Bot-Wallet: nichts zu tun, das Geld steckt in Stefans Farm")
+        elif profil.get("live") and schluessel:
             try:
                 for m in ausfuehrung.schritt(konfig, daten_echt, zustand, cache, wzustand, schluessel):
                     telegram(m, wichtig=True)
