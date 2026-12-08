@@ -392,34 +392,45 @@ def vorpruefung(ziel, hand, hc, bot, erlaubt):
     return None
 
 
-def fragen_senden(treffer, text, cache, api, chat, hand, hc, bot, erlaubt):
-    """Hype-Meldung mit Ja-Knopf je ausfuehrbarer Farm. Gibt True zurueck, wenn Telegram sie angenommen hat."""
+def fragen_senden(treffer, cache, api, chat, hand, hc, bot, erlaubt):
+    """Eine klare Ja/Nein-Frage fuer die beste ausfuehrbare Hype-Farm (Stefan 08.12.2026: "Warum ist das so
+    kompliziert?"). Gibt True zurueck, wenn die Treffer erledigt sind (gefragt oder keiner ausfuehrbar)."""
+    import html
     from v4 import keccak
     rf = cache.setdefault("rueckfrage", {})
     offen = rf.setdefault("offen", {})
     jetzt = time.time()
-    zeilen, knoepfe = [text], []
-    for t in treffer:
+    beste = None
+    for t in sorted(treffer, key=lambda x: -x["apr"]):
         ziel, grund = ziel_aus_treffer(t, hc)
         if ziel:
             grund = vorpruefung(ziel, hand, hc, bot, erlaubt)
         if grund:
-            zeilen.append(f"• {t['paar']}: kein Einstieg per Knopf ({grund})")
+            print("Hype: kein Knopf für", t["paar"], "-", grund)
             continue
-        k = "h" + keccak(text=t["id"]).hex()[:10]
-        offen[k] = {"paar": t["paar"], "apr": round(t["apr"]), "stunden": 1, "bis": jetzt + 3600,
-                    "hype": {**ziel, "art": "vfat", "apr": round(t["apr"])}}
-        knoepfe.append([{"text": f"✅ Einsteigen: {t['paar']} ({t['chain']})"[:60], "callback_data": f"ja|{k}"}])
-    if knoepfe:
-        zeilen.append(("\nMit „Einsteigen“ schließt der Bot deine Farm " + hand[0]["paar"] if hand else
-                       "\nMit „Einsteigen“ verlässt der Bot die normale Farm") +
-                      ", bringt alles auf die Chain der neuen Farm und steigt dort über vfat ein (±"
-                      f"{hc['bereich_prozent']} %). Raus ohne Rückfrage: Kurs aus dem Bereich, Token −{hc['max_fall_prozent']} %, "
-                      f"APR unter {handposition._zahl(hc['min_apr_bleiben'])} % oder nach {hc['max_stunden']} h; "
-                      "dann als ETH zurück nach Base. Knopf gilt 1 Stunde.")
-        knoepfe.append([{"text": "❌ Keine", "callback_data": "nein|hx"}])
-    daten = {"chat_id": chat, "text": "\n".join(zeilen), "parse_mode": "HTML", "disable_web_page_preview": True}
-    if knoepfe:
-        daten["reply_markup"] = {"inline_keyboard": knoepfe}
-    r = api("sendMessage", daten)
+        beste = (t, ziel)
+        break
+    if not beste:
+        return True
+    t, ziel = beste
+    k = "h" + keccak(text=t["id"]).hex()[:10]
+    offen[k] = {"paar": t["paar"], "apr": round(t["apr"]), "stunden": 1, "bis": jetzt + 3600,
+                "hype": {**ziel, "art": "vfat", "apr": round(t["apr"])}}
+    paar = html.escape(t["paar"])
+    gebuehr = f" · {t['gebuehr'] / 10000:g} % Gebühr" if isinstance(t.get("gebuehr"), (int, float)) else ""
+    link = "https://vfat.io/farm?farmId=" + urllib.parse.quote(t["id"], safe="")
+    z = [f"🔥 <b>Umsteigen in {paar}?</b>",
+         f"{html.escape(t['chain'])} · ca. {handposition._zahl(t['apr'])} % APR{gebuehr}"]
+    if t.get("umstieg"):
+        z.append(f"Warum: {t['umstieg']}.")
+    if hand:
+        z.append(f"Bei Ja schließe ich deine Farm {html.escape(hand[0]['paar'])} und steige in {paar} ein.")
+    else:
+        z.append(f"Bei Ja steige ich mit dem Bot-Topf in {paar} ein.")
+    z.append("Raus gehe ich von selbst, sobald es sich nicht mehr lohnt, und melde jeden Schritt.")
+    z.append(f'<a href="{link}">Farm auf vfat ansehen</a>')
+    r = api("sendMessage", {"chat_id": chat, "text": "\n".join(z), "parse_mode": "HTML", "disable_web_page_preview": True,
+                            "reply_markup": {"inline_keyboard": [[
+                                {"text": "✅ Ja, umsteigen", "callback_data": f"ja|{k}"},
+                                {"text": "❌ Nein", "callback_data": "nein|hx"}]]}})
     return bool(r and r.get("ok"))

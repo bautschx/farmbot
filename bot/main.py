@@ -283,10 +283,7 @@ def scan(konfig):
                 import rueckfrage
                 import hype_vfat
                 try:
-                    text = hype.nachricht(treffer, mit_knopf=True)
-                    if hand:
-                        text += "\n\n" + "\n".join(f"• {t['paar']}: {t['umstieg']}" for t in treffer if t.get("umstieg"))
-                    gesendet = hype_vfat.fragen_senden(treffer, text, cache, rueckfrage._api,
+                    gesendet = hype_vfat.fragen_senden(treffer, cache, rueckfrage._api,
                                                        os.environ.get("TELEGRAM_CHAT_ID", "").strip(), hand, hc_cfg,
                                                        konfig["echt"]["bot_adresse"],
                                                        konfig["echt"]["relay_ziele"] + hc_cfg.get("relay_ziele", []))
