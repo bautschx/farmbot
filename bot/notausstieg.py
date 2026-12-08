@@ -173,6 +173,7 @@ def hand_raus(modus):
     summe_hype = 0.0
     for t in tokens:
         menge = w.bestand(t) + (erwartet.get(t, 0) if modus != "HAND_JA" else 0)
+        print("  Bestand", t[:10], menge)
         if menge <= 0:
             continue
         try:
