@@ -313,6 +313,11 @@ class Wallet:
         gas = int(int(self.chain.anfrage("eth_estimateGas", [tx]), 16) * 1.3) + 20000
         basis = int(self.chain.anfrage("eth_getBlockByNumber", ["latest", False])["baseFeePerGas"], 16)
         prio = 2 * 10 ** 6  # 0,002 gwei
+        if getattr(self, "prio_rpc", False):  # andere Chains (z. B. BNB) brauchen mehr Trinkgeld (08.12.2026)
+            try:
+                prio = max(prio, int(self.chain.anfrage("eth_maxPriorityFeePerGas", []), 16))
+            except Exception:
+                pass
         nonce = int(self.chain.anfrage("eth_getTransactionCount", [self.adr, "pending"]), 16)
         roh = {"to": self.chain_adr(ziel), "data": daten, "value": wert, "gas": gas, "nonce": nonce,
                "chainId": self.chain.chain_id, "maxFeePerGas": basis * 2 + prio, "maxPriorityFeePerGas": prio, "type": 2}
