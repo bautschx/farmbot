@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -98,8 +99,11 @@ def _tausch_in_hype(w, token, menge, modus, max_pi=10):
         "chainId": CHAIN_ID, "walletAddress": BOT, "fromTokenAddress": token, "toTokenAddress": NATIV,
         "amount": str(menge), "slippage": SLIPPAGE, "priceImpact": max_pi}),
         headers={"user-agent": "farmbot/1.0", "accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        q = json.loads(r.read())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            q = json.loads(r.read())
+    except urllib.error.HTTPError as ex:
+        raise RuntimeError(f"vfat-Tausch {ex.code}: {ex.read()[:300]}")
     routen = [x for x in q.get("routes", []) if x["route"].get("verified") is not False]
     if not routen:
         raise RuntimeError(f"kein Tauschweg für {token}")
