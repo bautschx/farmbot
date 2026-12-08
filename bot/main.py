@@ -282,7 +282,9 @@ def scan(konfig):
                 text = hype.nachricht(treffer)
                 if hand:  # Geld steckt in Stefans Farm: Hinweis ohne Knopf, umsteigen macht er selbst ueber vfat
                     text = text.replace(" (nur Meldung, der Bot steigt nicht ein)", ": Umstieg lohnt sich") + "\n\n" + \
-                        "\n".join(f"• {t['paar']}: {t['umstieg']}" for t in treffer if t.get("umstieg"))
+                        "\n".join(f"• {t['paar']}: {t['umstieg']}" for t in treffer if t.get("umstieg")) + \
+                        "\n\nKein Ja-Knopf: Das Geld steckt in deiner Farm (vfat), die der Bot nicht selbst schließt, " \
+                        "und selbst einsteigen kann er nur auf Elysium. Umsteigen bitte selbst über den vfat-Link."
                 gesendet = telegram(text, wichtig=True)
             if gesendet:
                 hype.als_gemeldet(cache, treffer)
