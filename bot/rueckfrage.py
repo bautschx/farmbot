@@ -55,7 +55,9 @@ def antworten_holen(cache, echt_zustand):
             echt_zustand["hype_freigabe"] = {**frage["hype"], "bis": time.time() + frage["stunden"] * 3600}
             for k in [k for k, v in rf.get("offen", {}).items() if v.get("hype")]:
                 rf["offen"].pop(k, None)  # andere Hype-Knoepfe gelten nicht mehr
-            text = f"✅ Freigegeben: {frage['paar']}. Der Bot verlässt die normale Farm und steigt auf Elysium ein."
+            text = (f"✅ Freigegeben: {frage['paar']}. Der Bot steigt um und meldet jeden Schritt."
+                    if frage["hype"].get("art") == "vfat" else
+                    f"✅ Freigegeben: {frage['paar']}. Der Bot verlässt die normale Farm und steigt auf Elysium ein.")
         elif antwort == "ja" and frage:
             echt_zustand.setdefault("freigaben", {})[pool] = {
                 "bis": time.time() + frage["stunden"] * 3600, "paar": frage["paar"], "apr": frage["apr"]}

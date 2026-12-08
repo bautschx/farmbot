@@ -127,11 +127,18 @@ def scan(konfig):
     verlauf = laden(os.path.join(DATEN, "verlauf.json"), {})
     # Stefans eigene Positionen (vfat/Sickle, 07.12.2026): Vorschlaege nur, wenn ein Umstieg deutlich lohnt
     hcfg = konfig.get("hand_position") or {}
-    hand = []
+    hand, alle_pos = [], []
+    wz_frueh = laden(os.path.join(DATEN, "bot_wallet.json"), {})
+    hype_laeuft = (wz_frueh.get("hype") or {})
     if hcfg.get("aktiv"):
         try:
-            hand = handposition.laden(hcfg, cache)
+            alle_pos = handposition.laden(hcfg, cache)
+            # die eigene Hype-Position des Bots (vfat, 08.12.2026) ist nicht Stefans Farm
+            hand = [p for p in alle_pos if not (hype_laeuft.get("art") == "vfat" and p["chain_id"] == hype_laeuft.get("chain_id")
+                                                 and p.get("pool_id") == hype_laeuft.get("pool_id"))]
             text = handposition.neue_melden(hand, cache)
+            if hype_laeuft.get("hand"):
+                text = None  # Stefans Farm wird gerade vom Bot geschlossen, keine Meldung
             if text:
                 telegram(text, wichtig=True)
             speichern(os.path.join(DATEN, "handposition.json"),
@@ -270,7 +277,22 @@ def scan(konfig):
                     uebersicht["probe"] = hype_handel.probe(konfig, konfig["echt"]["bot_adresse"], cache)
                 except Exception as ex:
                     print("Hype-Probe:", ex)
-            if treffer and konfig.get("hype_handel", {}).get("aktiv") and not hand:
+            hc_cfg = konfig.get("hype_handel") or {}
+            if treffer and hc_cfg.get("aktiv") and hc_cfg.get("art") == "vfat" and not hype_laeuft:
+                # Stefan 08.12.2026: Ja-Knopf auf jeder freigegebenen Chain, auch aus seiner eigenen Farm heraus
+                import rueckfrage
+                import hype_vfat
+                try:
+                    text = hype.nachricht(treffer, mit_knopf=True)
+                    if hand:
+                        text += "\n\n" + "\n".join(f"• {t['paar']}: {t['umstieg']}" for t in treffer if t.get("umstieg"))
+                    gesendet = hype_vfat.fragen_senden(treffer, text, cache, rueckfrage._api,
+                                                       os.environ.get("TELEGRAM_CHAT_ID", "").strip(), hand, hc_cfg,
+                                                       konfig["echt"]["bot_adresse"],
+                                                       konfig["echt"]["relay_ziele"] + hc_cfg.get("relay_ziele", []))
+                except Exception as ex:
+                    print("Hype-Knöpfe (vfat) fehlgeschlagen:", ex)
+            elif treffer and hc_cfg.get("aktiv") and not hand and not hype_laeuft:
                 # Stefan 02.12.2026: bei Hype-Farmen fragen, ob der Bot einsteigen soll (Knopf je Farm + Empfehlung)
                 import rueckfrage
                 try:
@@ -444,13 +466,33 @@ def scan(konfig):
         # Bot-Wallet: echte Ausfuehrung (nur mit echt.live = true und Geheimnis BOT_KEY)
         import ausfuehrung
         schluessel = os.environ.get("BOT_KEY")
+        # Hype ueber vfat (08.12.2026): Freigabe uebernehmen und Schritt fuer Schritt umsteigen
+        vfat_an = False
+        if profil.get("live") and schluessel and hype_an:
+            import hype_vfat
+            fg = zustand.get("hype_freigabe") or {}
+            if fg.get("art") == "vfat" and not wzustand.get("hype"):
+                zustand.pop("hype_freigabe", None)
+                if fg.get("bis", 0) >= time.time():
+                    telegram(hype_vfat.starten(fg, wzustand, hand, konfig["hype_handel"].get("chains")), wichtig=True)
+                else:
+                    telegram(f"⏰ Freigabe für {fg.get('paar')} abgelaufen, nicht umgestiegen.", wichtig=True)
+                speichern(pfad, zustand)
+            vfat_an = (wzustand.get("hype") or {}).get("art") == "vfat"
+            if vfat_an:
+                try:
+                    for m in hype_vfat.schritt(konfig, wzustand, schluessel, cache, alle_pos):
+                        telegram(m, wichtig=True)
+                except Exception as ex:
+                    warnen(cache, "hype_vfat:" + str(ex)[:80], f"⚠️ Hype-Umstieg Fehler: {str(ex)[:300]}")
+                    print("Hype-vfat Fehler:", ex)
         if profil.get("live") and schluessel and hand_pause:
             print("Bot-Wallet: nichts zu tun, das Geld steckt in Stefans Farm")
         elif profil.get("live") and schluessel:
             try:
                 for m in ausfuehrung.schritt(konfig, daten_echt, zustand, cache, wzustand, schluessel):
                     telegram(m, wichtig=True)
-                if hype_an:
+                if hype_an and not vfat_an:
                     for m in hype_handel.schritt(konfig, zustand, wzustand, schluessel, cache):
                         telegram(m, wichtig=True)
                     speichern(pfad, zustand)
