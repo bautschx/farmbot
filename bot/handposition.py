@@ -151,11 +151,11 @@ def _geld(x):
 def ausnahme(p, cfg):
     """Grund, warum Vorschlaege trotz guter Position erlaubt sind, sonst None."""
     if p.get("im_bereich") is False:
-        return "deine Farm ist aus dem Bereich und bringt gerade nichts"
+        return f"deine Farm {p['paar']} ist aus dem Bereich und bringt gerade nichts"
     if p.get("token_6h") is not None and p["token_6h"] <= -cfg.get("ausnahme_fall_6h_prozent", 15):
-        return f"{p['token']} ist in 6 h um {p['token_6h']:.0f} % gefallen"
+        return f"{p['token']} aus deiner Farm ist in 6 h um {abs(p['token_6h']):.0f} % gefallen"
     if p.get("token_24h") is not None and p["token_24h"] <= -cfg.get("ausnahme_fall_24h_prozent", 30):
-        return f"{p['token']} ist in 24 h um {p['token_24h']:.0f} % gefallen"
+        return f"{p['token']} aus deiner Farm ist in 24 h um {abs(p['token_24h']):.0f} % gefallen"
     return None
 
 
@@ -181,13 +181,13 @@ def lohnt(positionen, apr_neu, chain_neu, gebuehr_neu_prozent, cfg, pool_neu=Non
         return False, "das ist deine aktuelle Farm"
     grund = ausnahme(p, cfg)
     if grund:
-        return True, f"Ausnahme: {grund}"
+        return True, grund
     h = cfg.get("vergleich_stunden", 24)
     e = p["wert_usd"]
     alt = e * (p.get("apr") or 0) / 100 * h / 8760
     k = kosten_usd(p, chain_neu, gebuehr_neu_prozent, cfg)
     neu = e * (apr_neu or 0) / 100 * h / 8760 - k
     ok = neu >= alt * cfg.get("mindest_faktor", 1.5) and neu - alt >= cfg.get("mindest_mehr_usd", 1)
-    text = (f"in {h} h ca. {_geld(neu)} $ nach Umstiegskosten ({_geld(k)} $) statt {_geld(alt)} $ "
-            f"in deiner {p['paar']} ({_zahl(p.get('apr') or 0)} %)")
+    text = (f"bringt in {h} h ca. {_geld(neu)} $ statt {_geld(alt)} $ mit deiner Farm {p['paar']} "
+            f"(Umstiegskosten von {_geld(k)} $ schon abgezogen)")
     return ok, text
