@@ -169,7 +169,7 @@ def hand_raus(modus):
             beleg = w.senden(d["address"], daten, 0, f"Ausstieg {p['paar']} (Stefan)")
             print("Ausstieg Beleg:", beleg["transactionHash"])
             time.sleep(4)
-    tokens = sorted(set(erwartet) | {ICE, USDC})
+    tokens = sorted(set(erwartet) | {ICE, USDC, "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9"})  # + HERMES (08.12.)
     summe_hype = 0.0
     for t in tokens:
         menge = w.bestand(t) + (erwartet.get(t, 0) if modus != "HAND_JA" else 0)
