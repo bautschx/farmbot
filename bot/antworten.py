@@ -1,15 +1,19 @@
 """Antwort-Waechter (Stefan 22.11.2026): schaut alle 2 Minuten nach Knopfdruecken in Telegram.
 
 Laeuft als eigener, leichter Workflow (antworten.yml, Startsignal von cron-job.org).
-- Liest offene Knopfdruecke mit getUpdates OHNE sie zu verbrauchen (die eigentliche Verarbeitung
-  macht weiter rueckfrage.antworten_holen im normalen Lauf).
+- Liest offene Knopfdruecke mit getUpdates.
+- Seit 08.12.2026 (ein Ja ging verloren): jeder Ja/Nein-Druck wird sofort als eigene Datei
+  bot/knoepfe/<update_id>.json im Repo abgelegt und erst DANN in Telegram verbraucht. Der normale Lauf
+  (rueckfrage.antworten_holen) verarbeitet diese Dateien und loescht sie. Eine Datei je Druck, daher
+  keine Konflikte mit dem normalen Lauf.
 - Bestaetigt sofort sichtbar: Knoepfe weg, Nachricht "Angenommen".
-- Startet den normalen Farmbot-Lauf gleich, statt bis zur naechsten halben Stunde zu warten
-  (nur wenn nicht schon einer laeuft oder wartet).
-Speichert nichts im Repo (keine Konflikte mit dem normalen Lauf).
+- Startet den normalen Farmbot-Lauf gleich, und solange noch ein Druck unverarbeitet liegt, bei jeder
+  Runde erneut (nur wenn nicht schon einer laeuft oder wartet).
 """
+import base64
 import json
 import os
+import urllib.error
 import urllib.request
 
 
@@ -33,6 +37,30 @@ def _gh(methode, pfad, daten=None):
     with urllib.request.urlopen(req, timeout=20) as r:
         t = r.read()
         return json.loads(t) if t else {}
+
+
+def _ablegen(u):
+    """Knopfdruck als Datei ins Repo legen. True, wenn sie da ist (auch wenn sie schon da war)."""
+    pfad = f"/contents/bot/knoepfe/{u['update_id']}.json"
+    inhalt = json.dumps({"update_id": u["update_id"], "callback_query": u["callback_query"]}, ensure_ascii=False)
+    try:
+        _gh("PUT", pfad, {"message": "Knopfdruck abgelegt", "branch": "main",
+                          "content": base64.b64encode(inhalt.encode()).decode()})
+        return True
+    except urllib.error.HTTPError as ex:
+        if ex.code == 422:  # gibt es schon
+            return True
+        print("Ablegen fehlgeschlagen:", ex.code, ex.read()[:200])
+    except Exception as ex:
+        print("Ablegen fehlgeschlagen:", ex)
+    return False
+
+
+def _wartende():
+    try:
+        return [x["name"] for x in _gh("GET", "/contents/bot/knoepfe?ref=main") if x["name"].endswith(".json")]
+    except Exception:
+        return []
 
 
 def main():
@@ -64,6 +92,9 @@ def main():
             continue
         if antwort not in ("ja", "nein"):
             continue
+        if not _ablegen(u):
+            continue  # naechste Runde wieder versuchen, nicht verbrauchen
+        _tg("getUpdates", {"offset": u["update_id"] + 1, "timeout": 0})  # liegt sicher im Repo
         if (msg.get("reply_markup") or {}).get("inline_keyboard"):
             # erste Sichtung: sofort sichtbar bestaetigen
             _tg("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Angenommen"})
@@ -76,8 +107,10 @@ def main():
             neu = neu or antwort == "ja"
         else:
             neu = neu or antwort == "ja"
-    if not neu:
-        print("Keine offene Ja-Antwort")
+    wartend = _wartende()
+    print("Unverarbeitete Knopfdrücke im Repo:", wartend)
+    if not neu and not wartend:
+        print("Keine offene Antwort")
         return
     laeufe = _gh("GET", "/actions/workflows/farmbot.yml/runs?per_page=5").get("workflow_runs", [])
     if any(x.get("status") in ("queued", "in_progress", "waiting", "pending") for x in laeufe):

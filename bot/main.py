@@ -381,6 +381,7 @@ def scan(konfig):
                 print("Rückfrage-Antworten:", rueckfrage.antworten_holen(cache, zustand))
             except Exception as ex:
                 print("Rückfrage-Antworten fehlgeschlagen:", ex)
+            rueckfrage.abgelaufene_melden(zustand, lambda t: telegram(t, wichtig=True))
         # Merkl-Kampagnen auf Beefy-Tresoren als zusaetzliche Farmen (nur fuer die Bot-Wallet)
         daten_echt = daten
         try:
@@ -465,16 +466,27 @@ def scan(konfig):
         schluessel = os.environ.get("BOT_KEY")
         # Hype ueber vfat (08.12.2026): Freigabe uebernehmen und Schritt fuer Schritt umsteigen
         vfat_an = False
+        # Nach jedem Ja immer eine Schlussmeldung (Stefan 08.12.2026): entweder startet der Umstieg
+        # (dann meldet hype_vfat "Hype rein" oder den Fehler), oder es kommt hier der Grund, warum nicht.
+        fg = zustand.get("hype_freigabe") or {}
+        if fg.get("art") == "vfat":
+            zustand.pop("hype_freigabe", None)
+            nicht = f"❌ Nicht umgestiegen in {fg.get('paar')}: "
+            if not (profil.get("live") and schluessel):
+                telegram(nicht + "die Bot-Wallet ist gerade nicht scharf geschaltet. Es wurde nichts bewegt.", wichtig=True)
+            elif not hype_an:
+                telegram(nicht + "der Hype-Handel ist ausgeschaltet. Es wurde nichts bewegt.", wichtig=True)
+            elif wzustand.get("hype"):
+                telegram(nicht + f"es läuft schon ein Umstieg ({(wzustand['hype'] or {}).get('paar')}). "
+                         "Es wurde nichts bewegt.", wichtig=True)
+            elif fg.get("bis", 0) < time.time():
+                telegram(nicht + "die Freigabe ist abgelaufen. Es wurde nichts bewegt.", wichtig=True)
+            else:
+                import hype_vfat
+                telegram(hype_vfat.starten(fg, wzustand, hand, konfig["hype_handel"].get("chains")), wichtig=True)
+            speichern(pfad, zustand)
         if profil.get("live") and schluessel and hype_an:
             import hype_vfat
-            fg = zustand.get("hype_freigabe") or {}
-            if fg.get("art") == "vfat" and not wzustand.get("hype"):
-                zustand.pop("hype_freigabe", None)
-                if fg.get("bis", 0) >= time.time():
-                    telegram(hype_vfat.starten(fg, wzustand, hand, konfig["hype_handel"].get("chains")), wichtig=True)
-                else:
-                    telegram(f"⏰ Freigabe für {fg.get('paar')} abgelaufen, nicht umgestiegen.", wichtig=True)
-                speichern(pfad, zustand)
             vfat_an = (wzustand.get("hype") or {}).get("art") == "vfat"
             if vfat_an:
                 try:

@@ -347,7 +347,7 @@ def schritt(konfig, wz, schluessel, cache, alle_positionen):
     except Exception as ex:
         h["fehler"] = str(ex)[:300]
         gem = wz.setdefault("warnung_gemeldet", {})
-        schl = f"hype:{h.get('phase')}"
+        schl = f"hype:{h.get('seit')}:{h.get('phase')}"  # erster Fehler nach jedem Ja wird immer gemeldet
         if time.time() - gem.get(schl, 0) > 3 * 3600:
             gem[schl] = int(time.time())
             m.append(f"⚠️ Hype ({h.get('paar')}, Schritt {h.get('phase')}): {str(ex)[:250]}")

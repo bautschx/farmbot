@@ -41,6 +41,7 @@ jobs:
           git config user.name "farmbot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/data bot/cache.json 2>/dev/null || true
+          git add -A bot/knoepfe 2>/dev/null || true
           if git diff --cached --quiet; then echo "Keine Aenderung"; exit 0; fi
           git commit -m "Farm-Daten aktualisiert"
           # Bei Konflikt gewinnt der Stand DIESES Laufs (Wallet-Zustand darf nie verloren gehen)

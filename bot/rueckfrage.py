@@ -33,12 +33,29 @@ def antworten_holen(cache, echt_zustand):
     """Knopfdruecke abholen und als Freigaben in echt_zustand eintragen."""
     chat = str(os.environ.get("TELEGRAM_CHAT_ID", "")).strip()
     rf = cache.setdefault("rueckfrage", {})
+    # 1) Knopfdruecke, die der Antwort-Waechter (antworten.py) im Repo abgelegt hat (seit 08.12.2026)
+    ordner = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knoepfe")
+    updates, dateien = [], []
+    for name in sorted(os.listdir(ordner)) if os.path.isdir(ordner) else []:
+        if name.endswith(".json"):
+            try:
+                with open(os.path.join(ordner, name)) as f:
+                    updates.append(json.load(f))
+            except Exception as ex:
+                print("Knopfdatei", name, ex)
+            dateien.append(os.path.join(ordner, name))
+    # 2) was noch direkt in Telegram liegt
     r = _api("getUpdates", {"offset": rf.get("offset", 0), "timeout": 0, "allowed_updates": ["callback_query"]})
-    if not r or not r.get("ok"):
-        return []
-    ergebnis = []
-    for u in r.get("result", []):
+    for u in (r or {}).get("result", []) if (r or {}).get("ok") else []:
         rf["offset"] = u["update_id"] + 1
+        updates.append(u)
+    erledigt = rf.setdefault("erledigt", [])
+    ergebnis = []
+    for u in sorted(updates, key=lambda x: x.get("update_id", 0)):
+        if u.get("update_id") in erledigt:
+            continue  # schon verarbeitet (kam auf beiden Wegen)
+        erledigt.append(u.get("update_id"))
+        del erledigt[:-100]
         cq = u.get("callback_query")
         if not cq:
             continue
@@ -71,7 +88,20 @@ def antworten_holen(cache, echt_zustand):
                                         "reply_markup": {"inline_keyboard": []}})
         _api("sendMessage", {"chat_id": msg["chat"]["id"], "text": text})
         ergebnis.append((antwort, pool))
+    for d in dateien:
+        os.remove(d)  # der Lauf speichert das Loeschen mit (farmbot.yml: git add -A bot/knoepfe)
     return ergebnis
+
+
+def abgelaufene_melden(echt_zustand, senden):
+    """Freigaben (normale Farmen), die abgelaufen sind, ohne dass der Bot eingestiegen ist: immer melden
+    (Stefan 08.12.2026: nach jedem Ja soll eine Schlussmeldung kommen)."""
+    fg = echt_zustand.get("freigaben") or {}
+    for pool, v in list(fg.items()):
+        if v.get("bis", 0) <= time.time():
+            fg.pop(pool, None)
+            senden(f"❌ Nicht eingestiegen: {v.get('paar', 'Farm')}. Die Farm hat in der Freigabezeit die Regeln "
+                   "nicht mehr erfüllt (z. B. APR gefallen oder Paar nicht mehr erlaubt). Es wurde nichts bewegt.")
 
 
 def _naechster_lauf():
