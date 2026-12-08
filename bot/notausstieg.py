@@ -91,8 +91,59 @@ def summe(liste, token):
     return sum(int(x["amount"]) for x in liste if x["token"]["address"].lower() == token) / 1e18
 
 
+def hand_raus(modus):
+    """Stefan 08.12.2026: aktuelle vfat-Farm (groesste Hand-Position) schliessen, alles in natives HYPE.
+    HAND_PROBE = Angebot holen, pruefen, an der Chain simulieren. HAND_JA = senden."""
+    import handposition
+    import hype_vfat
+    with open(os.path.join(HIER, "config.json")) as f:
+        konfig = json.load(f)
+    hc = konfig["hype_handel"]
+    pos = [p for p in handposition.laden(konfig["hand_position"], {}) if p["chain_id"] == CHAIN_ID]
+    if not pos:
+        print("Keine vfat-Farm auf Elysium gefunden. Nichts getan.")
+        return 1
+    p = pos[0]
+    print(f"Farm: {p['paar']} NFT {p['nft']}, Wert ca. {p['wert_usd']} $, im Bereich: {p['im_bereich']}")
+    schluessel = os.environ["BOT_KEY"]
+    log = []
+    ch = Chain("Elysium", RPC, CHAIN_ID)
+    w = ausfuehrung.Wallet(ch, schluessel, log, WHYPE, USDC)
+    assert w.adr == BOT, "BOT_KEY gehoert nicht zur Bot-Wallet"
+    q = hype_vfat._get("exit-nft-to-token", {
+        "chainId": CHAIN_ID, "walletAddress": BOT, "farmAddress": p["farm"], "tokenAddress": NATIV,
+        "nftId": p["nft"], "nftManagerAddress": p["nft_manager"] or NFT_MANAGER, "poolId": p["pool_id"],
+        "slippage": SLIPPAGE, "priceImpact": int(os.environ.get("MAX_PREISEINFLUSS", "15")), "runValidation": "true"})
+    if "data" not in q:
+        print("vfat-Angebot nicht ausfuehrbar:", q.get("gasEstimateStatus"), json.dumps(q.get("failureDetails"))[:800])
+        return 1
+    d = q["data"]
+    assert int(d["chainId"]) == CHAIN_ID and q["from"].lower() == BOT, "falsche Chain/Wallet"
+    assert d["functionName"] == "exit" and int(d.get("value") or 0) == 0, "kein reiner Ausstieg"
+    assert str(d["args"][0].get("tokenId")) == str(p["nft"]), "falsche Position"
+    st = q["steps"]
+    hype_raus = sum(summe(st.get(k, {}).get("out", []), NATIV) for k in ("withdraw", "harvest"))
+    pi = hype_vfat._preiseinfluss(st)
+    kurs = hype_vfat._nativ_usd(CHAIN_ID, BOT) or 0
+    print(f"Angebot: {hype_raus:.4f} HYPE (ca. {hype_raus * kurs:.2f} $ bei {kurs:.2f} $/HYPE), "
+          f"Preiseinfluss max. {pi:.1f} %, vfat-Status {q.get('gasEstimateStatus')}")
+    daten = kodieren(d)
+    ch.anfrage("eth_call", [{"from": BOT, "to": d["address"], "data": daten}, "latest"])
+    print("Probelauf an der Chain ok")
+    if modus != "HAND_JA":
+        print("PROBE: nichts gesendet.")
+        return 0
+    vorher = w.eth()
+    beleg = w.senden(d["address"], daten, 0, f"Ausstieg {p['paar']} in HYPE (Stefan)")
+    time.sleep(3)
+    print("Beleg:", beleg["transactionHash"], "HYPE vorher", vorher / 1e18, "nachher", w.eth() / 1e18)
+    return 0
+
+
 def main():
     modus = os.environ.get("BESTAETIGEN")
+    if modus in ("HAND_PROBE", "HAND_JA"):
+        return hand_raus(modus)
     if modus in ("BRUECKE", "BRUECKE_PROBE"):
         return bruecke(modus)
     if modus not in ("JA", "PROBE"):
