@@ -92,11 +92,19 @@ def summe(liste, token):
     return sum(int(x["amount"]) for x in liste if x["token"]["address"].lower() == token) / 1e18
 
 
-def _tausch_in_hype(w, token, menge, modus, max_pi=10):
-    """Token -> natives HYPE ueber das vfat-Tauschangebot (Kyber/0x/...). Gibt erwartete HYPE zurueck."""
-    import hype_vfat
+# Ziel-Chains fuer den Hand-Ausstieg (Stefan 13.12.2026: auch Robinhood, alles in ETH).
+# Name -> (Chain-ID, RPC, Wrapped-Nativ, Dollar-Token, Name des nativen Tokens)
+HAND_CHAINS = {
+    "Elysium": (99901, RPC, WHYPE, USDC, "HYPE"),
+    "Robinhood": (4663, ["https://rpc.mainnet.chain.robinhood.com"], "0x0bd7d308f8e1639fab988df18a8011f41eacad73",
+                  "0x5fc5360d0400a0fd4f2af552add042d716f1d168", "ETH"),
+}
+
+
+def _tausch_in_hype(w, token, menge, modus, max_pi=10, chain_id=CHAIN_ID, nativ="HYPE"):
+    """Token -> nativer Token (HYPE/ETH) ueber das vfat-Tauschangebot (Kyber/0x/...). Gibt erwartete Menge zurueck."""
     req = urllib.request.Request("https://quote.vfat.io/v4/swap?" + urllib.parse.urlencode({
-        "chainId": CHAIN_ID, "walletAddress": BOT, "fromTokenAddress": token, "toTokenAddress": NATIV,
+        "chainId": chain_id, "walletAddress": BOT, "fromTokenAddress": token, "toTokenAddress": NATIV,
         "amount": str(menge), "slippage": SLIPPAGE, "priceImpact": max_pi}),
         headers={"user-agent": "farmbot/1.0", "accept": "application/json"})
     try:
@@ -110,19 +118,19 @@ def _tausch_in_hype(w, token, menge, modus, max_pi=10):
     rt, d = routen[0]["route"], routen[0]["data"]
     assert d["from"].lower() == BOT and int(d.get("value") or 0) == 0, "Tauschangebot passt nicht"
     assert d["to"].lower() == rt["targetAddress"].lower(), "Tauschziel passt nicht"
-    assert rt["out"]["token"]["address"].lower() == NATIV, "Tausch nicht in HYPE"
+    assert rt["out"]["token"]["address"].lower() == NATIV, f"Tausch nicht in {nativ}"
     pi = abs(float(rt.get("priceImpact") or 0))
     if pi > max_pi:
         raise RuntimeError(f"Preiseinfluss {pi:.1f} % zu hoch")
     hype = int(rt["out"]["amount"]) / 1e18
-    print(f"  Tausch {rt['in']['token']['symbol']}: {menge / 10 ** rt['in']['token']['decimals']:.4f} -> {hype:.4f} HYPE "
+    print(f"  Tausch {rt['in']['token']['symbol']}: {menge / 10 ** rt['in']['token']['decimals']:.4f} -> {hype:.6f} {nativ} "
           f"über {rt['routerId']}, Preiseinfluss {pi:.1f} %")
     if modus != "HAND_JA":
         return hype
     spender = rt["approvalAddress"].lower()
     freigabe = "0x095ea7b3" + spender[2:].rjust(64, "0") + hex(menge)[2:].rjust(64, "0")
     w.senden(token, freigabe, 0, f"Freigabe {rt['in']['token']['symbol']} für Tausch")
-    w.senden(d["to"], d["data"], 0, f"Tausch {rt['in']['token']['symbol']} -> HYPE")
+    w.senden(d["to"], d["data"], 0, f"Tausch {rt['in']['token']['symbol']} -> {nativ}")
     return hype
 
 
@@ -134,13 +142,15 @@ def hand_raus(modus):
     import hype_vfat
     with open(os.path.join(HIER, "config.json")) as f:
         konfig = json.load(f)
-    pos = [p for p in handposition.laden(konfig["hand_position"], {}) if p["chain_id"] == CHAIN_ID]
+    kette = os.environ.get("HAND_CHAIN") or "Elysium"
+    chain_id, rpc, wnativ, usd, nativ = HAND_CHAINS[kette]
+    pos = [p for p in handposition.laden(konfig["hand_position"], {}) if p["chain_id"] == chain_id]
     if not pos:
-        print("Keine vfat-Farm auf Elysium gefunden. Nichts geschlossen.")
+        print(f"Keine vfat-Farm auf {kette} gefunden. Nichts geschlossen.")
     schluessel = os.environ["BOT_KEY"]
     log = []
-    ch = Chain("Elysium", RPC, CHAIN_ID)
-    w = ausfuehrung.Wallet(ch, schluessel, log, WHYPE, USDC)
+    ch = Chain(kette, rpc, chain_id)
+    w = ausfuehrung.Wallet(ch, schluessel, log, wnativ, usd)
     assert w.adr == BOT, "BOT_KEY gehoert nicht zur Bot-Wallet"
     hype_vorher = w.eth()
     erwartet = {}  # Token -> Menge nach dem Ausstieg (nur fuer PROBE)
@@ -148,13 +158,13 @@ def hand_raus(modus):
         p = pos[0]
         print(f"Farm: {p['paar']} NFT {p['nft']}, Wert ca. {p['wert_usd']} $, im Bereich: {p['im_bereich']}")
         q = hype_vfat._get("exit-nft-to-underlying", {
-            "chainId": CHAIN_ID, "walletAddress": BOT, "farmAddress": p["farm"], "nftId": p["nft"],
+            "chainId": chain_id, "walletAddress": BOT, "farmAddress": p["farm"], "nftId": p["nft"],
             "nftManagerAddress": p["nft_manager"] or NFT_MANAGER, "poolId": p["pool_id"], "runValidation": "true"})
         if "data" not in q:
             print("vfat-Ausstieg nicht möglich:", q.get("gasEstimateStatus"), json.dumps(q.get("failureDetails"))[:500])
             return 1
         d = q["data"]
-        assert int(d["chainId"]) == CHAIN_ID and q["from"].lower() == BOT, "falsche Chain/Wallet"
+        assert int(d["chainId"]) == chain_id and q["from"].lower() == BOT, "falsche Chain/Wallet"
         assert d["functionName"] == "exit" and int(d.get("value") or 0) == 0, "kein reiner Ausstieg"
         assert str(d["args"][0].get("tokenId")) == str(p["nft"]), "falsche Position"
         for teil in ("withdraw", "harvest"):
@@ -169,7 +179,11 @@ def hand_raus(modus):
             beleg = w.senden(d["address"], daten, 0, f"Ausstieg {p['paar']} (Stefan)")
             print("Ausstieg Beleg:", beleg["transactionHash"])
             time.sleep(4)
-    tokens = sorted(set(erwartet) | {ICE, USDC, "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9"})  # + HERMES (08.12.)
+    if kette == "Elysium":
+        tokens = sorted(set(erwartet) | {ICE, USDC, "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9"})  # + HERMES (08.12.)
+    else:
+        tokens = sorted(set(erwartet) | {usd})
+    tokens = [t for t in tokens if t != NATIV]
     summe_hype = 0.0
     for t in tokens:
         menge = w.bestand(t) + (erwartet.get(t, 0) if modus != "HAND_JA" else 0)
@@ -177,14 +191,14 @@ def hand_raus(modus):
         if menge <= 0:
             continue
         try:
-            summe_hype += _tausch_in_hype(w, t, menge, modus)
+            summe_hype += _tausch_in_hype(w, t, menge, modus, chain_id=chain_id, nativ=nativ)
         except Exception as ex:
             print("  Tausch", t[:10], "nicht möglich:", ex)
         if modus == "HAND_JA":
             time.sleep(2)
-    print(f"Erwartet gesamt: {summe_hype:.4f} HYPE zusätzlich (vorher {hype_vorher / 1e18:.4f} HYPE)")
+    print(f"Erwartet gesamt: {summe_hype:.6f} {nativ} zusätzlich (vorher {hype_vorher / 1e18:.6f} {nativ})")
     if modus == "HAND_JA":
-        print(f"HYPE jetzt: {w.eth() / 1e18:.4f}. Protokoll: {log}")
+        print(f"{nativ} jetzt: {w.eth() / 1e18:.6f}. Protokoll: {log}")
     else:
         print("PROBE: nichts gesendet.")
     return 0

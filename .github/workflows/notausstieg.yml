@@ -10,6 +10,11 @@ on:
         type: choice
         options: [PROBE, JA, BRUECKE_PROBE, BRUECKE, HAND_PROBE, HAND_JA]
         default: PROBE
+      chain:
+        description: "Chain der Farm (Hand-Ausstieg): Elysium -> HYPE, Robinhood -> ETH"
+        type: choice
+        options: [Elysium, Robinhood]
+        default: Elysium
 
 permissions:
   contents: write
@@ -32,6 +37,7 @@ jobs:
         env:
           BOT_KEY: ${{ secrets.BOT_KEY }}
           BESTAETIGEN: ${{ inputs.bestaetigen }}
+          HAND_CHAIN: ${{ inputs.chain }}
         run: python bot/notausstieg.py
       - name: Ergebnis speichern
         if: always() && inputs.bestaetigen == 'JA'
