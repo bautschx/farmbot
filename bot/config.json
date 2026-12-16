@@ -886,6 +886,9 @@
     "vfat_slippage_prozent": 3,
     "vfat_max_preiseinfluss_prozent": 5,
     "min_einsatz_usd": 10,
+    "max_vorlauf_stunden": 2,
+    "_max_vorlauf_hinweis": "16.12.2026: Umstieg, der nach so vielen Stunden seit dem Ja noch nicht eingestiegen ist, wird beendet (ALM/USDT hing 6 Tage fest). Zu wenig Guthaben beendet sofort.",
+    "tausch_max_preiseinfluss_prozent": 10,
     "chains": {
       "Elysium": {
         "id": 99901,
@@ -970,6 +973,7 @@
       "0x228561ca396631b51b63369c882fd6c7f7f2e9fd"
     ],
     "min_wert_usd": 5,
+    "fehlt_laeufe": 3,
     "merken_stunden": 3,
     "vergleich_stunden": 24,
     "mindest_faktor": 1.5,

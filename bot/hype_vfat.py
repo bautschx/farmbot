@@ -52,6 +52,10 @@ def _post(pfad, body):
         return json.loads(r.read())
 
 
+class Abbruch(RuntimeError):
+    """Umstieg geht nicht (z. B. zu wenig Guthaben): nicht bei jedem Lauf neu versuchen, sondern beenden."""
+
+
 def _ohne_automatik(pool, pool_id):
     rc = {"rewardBehavior": 0, "harvestTokenOut": NULL}
     return {"pool": pool, "poolId": pool_id, "autoRebalance": False,
@@ -105,10 +109,39 @@ def _pruefen(q, bot, chain_id, funktion, wert, hc):
     return d
 
 
+def tausch_in_nativ(w, token, menge, hc, was):
+    """Token -> native Waehrung ueber das vfat-Tauschangebot (Kyber/0x/...), wie hand-raus (13.12.2026).
+    Noetig fuer Token, die vfat im Ausstieg nicht selbst tauschen kann (z. B. HERMES: "Invalid token")."""
+    import urllib.error
+    max_pi = hc.get("tausch_max_preiseinfluss_prozent", 10)
+    try:
+        q = _get("swap", {"chainId": w.chain.chain_id, "walletAddress": w.adr, "fromTokenAddress": token,
+                          "toTokenAddress": NATIV, "amount": str(menge), "slippage": hc["vfat_slippage_prozent"],
+                          "priceImpact": max_pi})
+    except urllib.error.HTTPError as ex:
+        raise RuntimeError(f"vfat-Tausch {ex.code}")
+    routen = [x for x in q.get("routes", []) if x["route"].get("verified") is not False]
+    if not routen:
+        raise RuntimeError(f"kein Tauschweg für {token[:10]}…")
+    rt, d = routen[0]["route"], routen[0]["data"]
+    if d["from"].lower() != w.adr or int(d.get("value") or 0) != 0 or d["to"].lower() != rt["targetAddress"].lower():
+        raise RuntimeError("vfat-Tauschangebot passt nicht")
+    if rt["out"]["token"]["address"].lower() != NATIV:
+        raise RuntimeError("vfat-Tausch nicht in die native Währung")
+    pi = abs(float(rt.get("priceImpact") or 0))
+    if pi > max_pi:
+        raise RuntimeError(f"Preiseinfluss {pi:.1f} % zu hoch")
+    spender = rt["approvalAddress"].lower()
+    w.senden(token, "0x095ea7b3" + spender[2:].rjust(64, "0") + hex(menge)[2:].rjust(64, "0"), 0,
+             f"Freigabe {rt['in']['token']['symbol']} für Tausch")
+    w.senden(d["to"], d["data"], 0, was + f": {rt['in']['token']['symbol']} tauschen")
+
+
 def ausstieg(w, pos, hc, was, notfall=False):
     """vfat-Position komplett schliessen, alles in die native Waehrung. pos: chain_id, farm, nft, nft_manager,
     pool_id, wert_usd. Gibt den erhaltenen Betrag (wei) zurueck.
-    notfall: ist der Pool zu duenn zum Tauschen, trotzdem raus, dann aber in die beiden Pool-Token (ohne Tausch)."""
+    notfall: kann vfat nicht direkt in die native Waehrung aussteigen (Pool zu duenn, Token nicht gelistet),
+    trotzdem raus in die beiden Pool-Token und diese danach einzeln per vfat-Tausch in die native Waehrung."""
     p = {"chainId": pos["chain_id"], "walletAddress": w.adr, "farmAddress": pos["farm"], "tokenAddress": NATIV,
          "nftId": pos["nft"], "nftManagerAddress": pos["nft_manager"], "poolId": pos.get("pool_id") or "",
          "slippage": hc["vfat_slippage_prozent"], "priceImpact": hc["vfat_max_preiseinfluss_prozent"],
@@ -127,12 +160,27 @@ def ausstieg(w, pos, hc, was, notfall=False):
         if int(d["chainId"]) != pos["chain_id"] or (q.get("from") or "").lower() != w.adr or int(d.get("value") or 0):
             raise RuntimeError("vfat-Ausstiegsangebot passt nicht")
         pos["nur_token"] = True
+        pos["token_raus"] = sorted({x["token"]["address"].lower() for teil in ("withdraw", "harvest")
+                                    for x in ((q.get("steps") or {}).get(teil) or {}).get("out", [])
+                                    if x["token"]["address"].lower() != NATIV})
     p = d["args"][0] if d.get("args") else {}
     if isinstance(p, dict) and str(p.get("tokenId", pos["nft"])) != str(pos["nft"]):
         raise RuntimeError("vfat-Ausstieg für eine andere Position")
     vorher = w.eth()
     w.senden(d["address"], _kodieren(d), 0, was)
     time.sleep(3)
+    rest = []
+    for t in pos.get("token_raus") or []:
+        menge = w.bestand(t)
+        if menge <= 0:
+            continue
+        try:
+            tausch_in_nativ(w, t, menge, hc, was)
+            time.sleep(2)
+        except Exception as ex:
+            print("Hype: Tausch", t, ex)
+            rest.append(t)
+    pos["rest_token"] = rest
     return w.eth() - vorher
 
 
@@ -238,6 +286,13 @@ def schritt(konfig, wz, schluessel, cache, alle_positionen):
     m = []
     log = wz.setdefault("protokoll", [])
     erlaubt = e["relay_ziele"] + hc.get("relay_ziele", [])
+    # 16.12.2026: Ein Umstieg (ALM/USDT, Ja vom 10.12.) hing 6 Tage vor dem Einstieg fest ("zu wenig Guthaben"),
+    # hielt die ganze Zeit den Bot an und schickte am 15.12. Geld, das Stefan gerade auf Base gelegt hatte,
+    # ungefragt nach BNB. Darum: wer nach max_vorlauf_stunden noch nicht drin ist, wird beendet.
+    vorlauf_h = (time.time() - h.get("seit", time.time())) / 3600
+    if h["phase"] in VOR_EINSTIEG and vorlauf_h > hc.get("max_vorlauf_stunden", 2):
+        return m + _abbrechen(wz, h, hc, schluessel, log, erlaubt,
+                              f"seit {vorlauf_h:.0f} h nicht eingestiegen ({h.get('fehler') or 'kein Grund bekannt'})")
     try:
         if h["phase"] == "ausstieg_hand":
             hp = h["hand"]
@@ -251,11 +306,14 @@ def schritt(konfig, wz, schluessel, cache, alle_positionen):
                 if grund:
                     raise RuntimeError(grund)
                 kurs = _nativ_usd(w.chain.chain_id, w.adr)
-                bekommen = ausstieg(w, hp, hc, f"Deine Farm {hp['paar']} schließen (Umstieg)")
+                bekommen = ausstieg(w, hp, hc, f"Deine Farm {hp['paar']} schließen (Umstieg)", notfall=True)
                 h["hand_tx"] = True
                 usd = bekommen / 1e18 * (kurs or 0)
                 h["usd_aus_hand"] = round(usd, 2)
                 m.append(f"💰 Deine Farm {hp['paar']} geschlossen: ca. {handposition._geld(usd)} $ (vorher ca. {handposition._geld(hp['wert_usd'])} $).")
+                if hp.get("rest_token"):
+                    m.append(f"⚠️ Nicht tauschbar, liegt in der Bot-Wallet auf {hp['chain']}: "
+                             + ", ".join(t[:10] + "…" for t in hp["rest_token"]))
             h.update({"quelle": hp["chain"], "phase": "bruecke_hin"})
 
         if h["phase"] == "ausstieg_normal":
@@ -267,12 +325,22 @@ def schritt(konfig, wz, schluessel, cache, alle_positionen):
         if h["phase"] == "bruecke_hin":
             if h["quelle"] != h["chain"]:
                 wv, wz_ = _wallet(hc, h["quelle"], schluessel, log), _wallet(hc, h["chain"], schluessel, log)
-                res, _ = _reserve(wv, hc)
+                res, kurs_q = _reserve(wv, hc)
                 menge = wv.eth() - res
-                if menge <= 0:
-                    raise RuntimeError(f"zu wenig Guthaben auf {h['quelle']}")
-                r = _relay_nativ(wv, wz_, menge, erlaubt, hc, f"Brücke {h['quelle']} → {h['chain']}")
-                m.append(f"🌉 Brücke {h['quelle']} → {h['chain']}: {handposition._geld(r[0])} $ rein, {handposition._geld(r[1])} $ angekommen")
+                if menge * kurs_q / 1e18 < hc.get("min_einsatz_usd", 10):
+                    raise Abbruch(f"zu wenig Guthaben auf {h['quelle']} ({menge / 1e18 * kurs_q:.2f} $)")
+                h["bruecke_zeit"] = int(time.time())  # ab hier ist Geld unterwegs: nie ein zweites Mal schicken
+                h["phase"] = "rein"
+                try:
+                    r = _relay_nativ(wv, wz_, menge, erlaubt, hc, f"Brücke {h['quelle']} → {h['chain']}")
+                    m.append(f"🌉 Brücke {h['quelle']} → {h['chain']}: {handposition._geld(r[0])} $ rein, {handposition._geld(r[1])} $ angekommen")
+                except RuntimeError as ex:
+                    if "noch nicht angekommen" not in str(ex):
+                        h["phase"] = "bruecke_hin"
+                        h.pop("bruecke_zeit", None)
+                        raise
+                    m.append(f"🌉 Brücke {h['quelle']} → {h['chain']} gesendet, Geld noch unterwegs.")
+                    return m
             h["phase"] = "rein"
 
         if h["phase"] == "rein":
@@ -280,7 +348,9 @@ def schritt(konfig, wz, schluessel, cache, alle_positionen):
             res, kurs = _reserve(w, hc)
             menge = w.eth() - res
             if menge * kurs / 1e18 < hc.get("min_einsatz_usd", 10):
-                raise RuntimeError(f"zu wenig Guthaben auf {h['chain']} ({menge / 1e18 * kurs:.2f} $)")
+                if time.time() - h.get("bruecke_zeit", 0) < 1800:
+                    return m  # Brücke noch unterwegs
+                raise Abbruch(f"zu wenig Guthaben auf {h['chain']} ({menge / 1e18 * kurs:.2f} $)")
             einstieg(w, h, menge, hc, f"Hype rein: {h['paar']}")
             h.update({"phase": "suchen", "usd_rein": round(menge / 1e18 * kurs, 2), "rein_zeit": int(time.time())})
             m.append(f"💰 Hype rein: {h['paar']} auf {h['chain']}, ±{hc['bereich_prozent']} %, ca. {handposition._geld(h['usd_rein'])} $")
@@ -323,9 +393,9 @@ def schritt(konfig, wz, schluessel, cache, alle_positionen):
             w = _wallet(hc, h["chain"], schluessel, log)
             if eigene_position(alle_positionen, h):
                 ausstieg(w, h["farm_pos"], hc, f"Hype raus: {h['paar']} ({h['grund']})", notfall=True)
-                if h["farm_pos"].get("nur_token"):
-                    m.append(f"⚠️ {h['paar']}: Pool zu dünn zum Tauschen. Ausgestiegen, aber die beiden Token liegen "
-                             f"jetzt in der Bot-Wallet auf {h['chain']}; nur die native Währung geht zurück.")
+                if h["farm_pos"].get("rest_token"):
+                    m.append(f"⚠️ {h['paar']}: ausgestiegen, aber nicht alles tauschbar. Liegt in der Bot-Wallet auf "
+                             f"{h['chain']}: " + ", ".join(t[:10] + "…" for t in h["farm_pos"]["rest_token"]))
             h["phase"] = "bruecke_zurueck"
 
         if h["phase"] == "bruecke_zurueck":
@@ -333,8 +403,8 @@ def schritt(konfig, wz, schluessel, cache, alle_positionen):
             w = _wallet(hc, h["chain"], schluessel, log)
             res, kurs = _reserve(w, hc)
             menge = w.eth() - res
-            raus_usd = menge / 1e18 * kurs
-            if h["chain"] != heim and menge > 0:
+            raus_usd = max(0, menge) / 1e18 * kurs
+            if h["chain"] != heim and menge * kurs / 1e18 > 1:
                 r = _relay_nativ(w, _wallet(hc, heim, schluessel, log), menge, erlaubt, hc, f"Brücke {h['chain']} → {heim}")
                 raus_usd = r[1]
             ergebnis = round(raus_usd - h.get("usd_rein", 0), 2)
@@ -342,8 +412,15 @@ def schritt(konfig, wz, schluessel, cache, alle_positionen):
                 "paar", "chain", "id", "start", "grund", "usd_rein", "kurs_aenderung", "hand")},
                 "usd_raus": round(raus_usd, 2), "ende": int(time.time()), "ergebnis_usd": ergebnis})
             wz["hype"] = None
-            m.append(f"🔄 Hype raus: {h['paar']} ({h.get('grund', '')}). Zurück auf {heim}: {handposition._geld(raus_usd)} $, "
-                     f"Ergebnis gemessen {'+' if ergebnis >= 0 else '−'}{handposition._geld(abs(ergebnis))} $ (inkl. Brücken und Gas). Der Bot handelt wieder normal.")
+            if not h.get("usd_rein"):
+                m.append(f"↩️ {h['paar']}: nicht eingestiegen. {handposition._geld(raus_usd)} $ zurück auf {heim}.")
+            else:
+                m.append(f"🔄 Hype raus: {h['paar']} ({h.get('grund', '')}). Zurück auf {heim}: {handposition._geld(raus_usd)} $, "
+                         f"Ergebnis gemessen {'+' if ergebnis >= 0 else '−'}{handposition._geld(abs(ergebnis))} $ (inkl. Brücken und Gas). Der Bot handelt wieder normal.")
+    except Abbruch as ex:
+        print("Hype-vfat Abbruch:", ex)
+        h["fehler"] = str(ex)[:300]
+        m += _abbrechen(wz, h, hc, schluessel, log, erlaubt, str(ex))
     except Exception as ex:
         h["fehler"] = str(ex)[:300]
         gem = wz.setdefault("warnung_gemeldet", {})
@@ -357,6 +434,35 @@ def schritt(konfig, wz, schluessel, cache, alle_positionen):
             m.append("Umstieg abgebrochen, es wurde nichts bewegt.")
         print("Hype-vfat:", ex)
     return m
+
+
+VOR_EINSTIEG = ("ausstieg_hand", "ausstieg_normal", "bruecke_hin", "rein")
+
+
+def _abbrechen(wz, h, hc, schluessel, log, erlaubt, grund):
+    """Umstieg vor dem Einstieg beenden. Liegt schon Geld auf der Ziel-Chain (Brücke war durch), geht es per
+    Relay zurück nach heim. Danach handelt der Bot wieder normal bzw. ruht wegen Stefans Farm."""
+    paar = h.get("paar")
+    text = f"⏹️ Umstieg in {paar} beendet: {grund}."
+    heim = hc.get("heim", "Base")
+    if h.get("phase") == "rein" and h.get("bruecke_zeit") and h.get("chain") != heim:
+        try:
+            w = _wallet(hc, h["chain"], schluessel, log)
+            res, kurs = _reserve(w, hc)
+            menge = w.eth() - res
+            if menge * kurs / 1e18 > 1:
+                r = _relay_nativ(w, _wallet(hc, heim, schluessel, log), menge, erlaubt, hc, f"Brücke {h['chain']} → {heim}")
+                text += f" {handposition._geld(r[1])} $ zurück auf {heim}."
+        except Exception as ex:
+            text += f" Rückweg nach {heim} ging nicht ({str(ex)[:120]}), das Geld liegt auf {h['chain']}."
+    elif h.get("hand_tx"):
+        text += f" Das Geld aus deiner Farm liegt als native Währung auf {h.get('quelle')}."
+    else:
+        text += " Es wurde nichts eingesetzt."
+    wz.setdefault("hype_geschlossen", []).append({"paar": paar, "chain": h.get("chain"), "id": h.get("id"),
+                                                  "grund": "abgebrochen: " + grund[:150], "ende": int(time.time())})
+    wz["hype"] = None
+    return [text]
 
 
 def vorpruefung(ziel, hand, hc, bot, erlaubt):
