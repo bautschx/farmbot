@@ -58,6 +58,8 @@ def auswerten(eintrag):
     nft = eintrag.get("nft") or {}
     unter = eintrag.get("underlying") or []
     wert = sum(_f(u.get("balance")) * _f(u.get("price") or u.get("referencePrice")) for u in unter)
+    # Token ohne Kurs (bei vfat nicht gelistet, z. B. CALYPSO, HERMES, GEN): Wert unvollstaendig
+    preis_fehlt = any(_f(u.get("balance")) > 0 and not _f(u.get("price") or u.get("referencePrice")) for u in unter)
     if not wert:
         wert = _f(eintrag.get("price")) * _f(eintrag.get("balance"), 1)
     syms = [u.get("symbol") or "?" for u in unter]
@@ -95,6 +97,8 @@ def auswerten(eintrag):
         "token": tok.get("symbol") if tok else None,
         "token_6h": _kurs_aenderung((tok or {}).get("priceHistory24h"), 6),
         "token_24h": _kurs_aenderung((tok or {}).get("priceHistory24h"), 24),
+        "preis_fehlt": preis_fehlt,
+        "liquiditaet": str(nft.get("liquidity") or ""),
         "vfat_link": None if not pool_id else "https://vfat.io/farm?farmId=" + urllib.parse.quote(
             f"{chain_id}:{eintrag.get('address')}:{eintrag.get('address')}:poolId={pool_id}:poolIndex=", safe=""),
     }
@@ -107,8 +111,33 @@ def laden(cfg, cache, jetzt=None):
     st = cache.setdefault("hand_position", {})
     try:
         roh = _abrufen(cfg["adressen"])
-        liste = [auswerten(x) for x in roh]
-        liste = [p for p in liste if p["wert_usd"] >= cfg.get("min_wert_usd", 5)]
+        alt = {p["id"]: p for p in st.get("positionen") or []}
+        liste = []
+        for p in (auswerten(x) for x in roh):
+            if p["liquiditaet"] == "0":
+                continue  # Position leer (geschlossen, NFT noch da)
+            vorher = alt.get(p["id"])
+            if p["preis_fehlt"] and vorher:
+                # 16.12.2026: Wert sprang je nach vfat-Kurs zwischen 6 und 72 $, die Farm fiel dabei unter
+                # min_wert_usd und verschwand. Ohne vollstaendigen Kurs gilt der hoehere bekannte Wert.
+                p["wert_usd"] = max(p["wert_usd"], vorher["wert_usd"])
+            if p["wert_usd"] >= cfg.get("min_wert_usd", 5) or p["preis_fehlt"]:
+                liste.append(p)
+        # Kurz fehlende Positionen behalten: vfat liefert eine Farm manchmal einen Lauf lang nicht
+        # (11.-16.12.2026 rund 70-mal). Erst nach fehlt_laeufe Laeufen in Folge gilt sie als geschlossen.
+        fehlt = st.setdefault("fehlt", {})
+        da = {p["id"] for p in liste}
+        for pid in list(fehlt):
+            if pid in da or pid not in alt:
+                fehlt.pop(pid, None)
+        for pid, p in alt.items():
+            if pid in da:
+                continue
+            fehlt[pid] = fehlt.get(pid, 0) + 1
+            if fehlt[pid] < cfg.get("fehlt_laeufe", 3):
+                liste.append({**p, "veraltet": True})
+            else:
+                fehlt.pop(pid, None)
         liste.sort(key=lambda p: -p["wert_usd"])
         st["positionen"], st["zeit"] = liste, int(jetzt)
         st.pop("fehler", None)
@@ -124,9 +153,16 @@ def laden(cfg, cache, jetzt=None):
 def neue_melden(positionen, cache):
     """Text fuer neu erkannte Positionen (je Position einmal), sonst None."""
     st = cache.setdefault("hand_position", {})
-    bekannt = set(st.get("gemeldet", []))
-    neu = [p for p in positionen if p["id"] not in bekannt]
-    st["gemeldet"] = [p["id"] for p in positionen]  # geschlossene vergessen, damit ein Wiedereinstieg auffaellt
+    jetzt = int(time.time())
+    g = st.get("gemeldet")
+    if not isinstance(g, dict):  # alte Form: Liste von ids
+        g = {i: jetzt for i in g or []}
+    neu = [p for p in positions_neu(positionen, g)]
+    for p in positionen:
+        g[p["id"]] = jetzt
+    # eine Position gilt erst nach 24 h Abwesenheit als vergessen (vorher kam "Deine Farm erkannt" nach
+    # jedem kurzen Aussetzer der vfat-Daten erneut)
+    st["gemeldet"] = {i: t for i, t in g.items() if jetzt - t < 24 * 3600}
     if not neu:
         return None
     z = ["👀 <b>Deine Farm erkannt</b>"]
@@ -138,6 +174,10 @@ def neue_melden(positionen, cache):
     z.append("\nAb jetzt schlage ich eine andere Farm nur noch vor, wenn sich der Umstieg nach Kosten "
              "(Gas, Tausch, Brücke) deutlich lohnt, oder wenn der Token deiner Farm stark fällt.")
     return "\n".join(z)
+
+
+def positions_neu(positionen, gemeldet):
+    return [p for p in positionen if p["id"] not in gemeldet]
 
 
 def _zahl(x):
